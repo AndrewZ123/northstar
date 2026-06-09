@@ -1,0 +1,130 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ─── Design Tokens ──────────────────────────────────────────────── */
+
+:root {
+  /* Surfaces */
+  --surface-0: #ffffff;
+  --surface-1: #f8f9fa;
+  --surface-2: #f1f3f5;
+  --surface-3: #e9ecef;
+
+  /* Ink */
+  --ink-primary: #1a1a2e;
+  --ink-secondary: #4a4a6a;
+  --ink-tertiary: #7a7a8e;
+  --ink-disabled: #b0b0be;
+
+  /* Semantic */
+  --positive-bg: #e6f7ef;
+  --negative-bg: #fde8e7;
+  --warn-bg: #fef5e4;
+
+  /* Borders */
+  --border-color: #e5e7eb;
+  --border-subtle: #f1f3f5;
+
+  /* Fonts */
+  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Code', monospace;
+  --font-tabular: 'Inter', var(--font-mono);
+}
+
+.dark {
+  --surface-0: #0f1117;
+  --surface-1: #161821;
+  --surface-2: #1e2029;
+  --surface-3: #282a36;
+
+  --ink-primary: #e4e4ed;
+  --ink-secondary: #a4a4b8;
+  --ink-tertiary: #6e6e82;
+  --ink-disabled: #44445a;
+
+  --positive-bg: #0d2818;
+  --negative-bg: #2a1215;
+  --warn-bg: #2a2010;
+
+  --border-color: #2a2d3a;
+  --border-subtle: #1e2029;
+}
+
+/* ─── Base Styles ────────────────────────────────────────────────── */
+
+@layer base {
+  * {
+    @apply border-[var(--border-color)];
+  }
+
+  body {
+    @apply bg-surface-0 text-ink-primary antialiased;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  }
+
+  /* Tabular numerals for money */
+  .font-tabular,
+  [data-money] {
+    font-feature-settings: 'tnum' 1, 'cv02', 'cv03', 'cv04', 'cv11';
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* ─── Component Utilities ────────────────────────────────────────── */
+
+@layer components {
+  .surface-card {
+    @apply rounded-md border bg-surface-0 shadow-xs;
+  }
+
+  .surface-section {
+    @apply rounded-md bg-surface-1;
+  }
+
+  .text-balance {
+    text-wrap: balance;
+  }
+
+  /* Scrollbar styling */
+  .scrollbar-thin {
+    scrollbar-width: thin;
+    scrollbar-color: var(--surface-3) transparent;
+  }
+
+  .scrollbar-thin::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  .scrollbar-thin::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .scrollbar-thin::-webkit-scrollbar-thumb {
+    background-color: var(--surface-3);
+    border-radius: 3px;
+  }
+
+  /* Focus ring */
+  .focus-ring {
+    @apply outline-none ring-2 ring-accent-600/40 ring-offset-2 ring-offset-surface-0;
+  }
+
+  /* Progress bar */
+  .progress-bar {
+    @apply h-1.5 rounded-full bg-surface-2 overflow-hidden;
+  }
+
+  .progress-bar-fill {
+    @apply h-full rounded-full transition-all duration-500 ease-out;
+  }
+}
+
+/* ─── Animations ─────────────────────────────────────────────────── */
+
+@layer utilities {
+  .animate-in {
+    animation: fadeIn 150ms ease-out, slideUp 200ms ease-out;
+  }
+}

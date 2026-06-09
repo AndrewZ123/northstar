@@ -1,0 +1,470 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Auth ────────────────────────────────────────────────────────────
+
+model User {
+  id             String    @id @default(cuid())
+  email          String    @unique
+  name           String?
+  passwordHash   String
+  timezone       String    @default("America/New_York")
+  currency       String    @default("USD")
+  theme          String    @default("system") // light, dark, system
+  totpSecret     String?   // TOTP 2FA secret (encrypted)
+  totpEnabled    Boolean   @default(false)
+  onboardingDone Boolean   @default(false)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  sessions        Session[]
+  institutions    Institution[]
+  accounts        Account[]
+  categories      Category[]
+  categoryGroups  CategoryGroup[]
+  budgets         BudgetPeriod[]
+  rules           Rule[]
+  recurringSeries RecurringSeries[]
+  goals           Goal[]
+  manualAssets    ManualAsset[]
+  manualLiabilities ManualLiability[]
+  auditLogs       AuditLog[]
+  netWorthSnapshots NetWorthSnapshot[]
+
+  @@map("users")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+model Account {
+  id           String   @id @default(cuid())
+  userId       String
+  userIdx      Int      @default(0)
+  name         String
+  type         String   // checking, savings, credit, loan, investment, cash, manual_asset, manual_liability
+  subtype      String?  // more specific type
+  institutionId String?
+  institution  Institution? @relation(fields: [institutionId], references: [id])
+  
+  // Balances stored as cents (BigInt)
+  balance       BigInt   @default(0)  // current balance in cents
+  availableBalance BigInt? // available balance (for credit/checking) in cents
+  
+  currency      String   @default("USD")
+  
+  // Provider connection info
+  providerAccountId String? // Plaid account_id
+  providerConnectionId String?
+  providerConnection ProviderConnection? @relation(fields: [providerConnectionId], references: [id])
+  
+  // Settings
+  includeInBudget   Boolean @default(true)
+  includeInNetWorth Boolean @default(true)
+  isHidden          Boolean @default(false)
+  
+  // Sync tracking
+  lastSyncedAt   DateTime?
+  syncStatus     String   @default("idle") // idle, syncing, error
+  syncError      String?
+  
+  // Plaid-specific raw data
+  plaidRawJson   String? // JSON string
+  
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions   Transaction[]
+  netWorthSnapshots NetWorthSnapshot[]
+  
+  sortOrder Int    @default(0)
+
+  @@unique([userId, userIdx])
+  @@map("accounts")
+}
+
+// ─── Institutions & Providers ────────────────────────────────────────
+
+model Institution {
+  id           String   @id @default(cuid())
+  userId       String
+  name         String
+  institutionId String?  // Plaid institution_id
+  logoUrl      String?
+  color        String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  providerConnections ProviderConnection[]
+  accounts     Account[]
+
+  @@map("institutions")
+}
+
+model ProviderConnection {
+  id                 String   @id @default(cuid())
+  userId             String
+  institutionId      String
+  institution        Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  
+  provider           String   @default("plaid") // plaid, future: maybe, yodlee, etc
+  accessToken        String?  // encrypted Plaid access token
+  itemId             String?  // Plaid item_id
+  cursor             String?  // Plaid transaction cursor for incremental sync
+  
+  status             String   @default("active") // active, error, reconnect_required
+  errorCode          String?
+  lastSyncedAt       DateTime?
+  lastWebhookAt      DateTime?
+  
+  products           String   @default("transactions") // comma-separated: "transactions,investments"
+  
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  accounts           Account[]
+
+  @@map("provider_connections")
+}
+
+// ─── Transactions ────────────────────────────────────────────────────
+
+model Transaction {
+  id                String   @id @default(cuid())
+  accountId         String
+  account           Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  
+  // Core transaction fields
+  amount            BigInt   // in cents, negative = income, positive = expense
+  currency          String   @default("USD")
+  date              DateTime // the transaction date
+  pending           Boolean  @default(false)
+  pendingTransactionId String? // links pending to posted
+  
+  // Description
+  name              String   // display name (possibly normalized)
+  originalName      String?  // raw name from provider
+  merchantName      String?  // normalized merchant
+  categoryGuess     String?  // auto-guessed category
+  
+  // Categorization
+  categoryId        String?
+  category          Category? @relation(fields: [categoryId], references: [id])
+  
+  // Tags & notes
+  notes             String?
+  tags              String   @default("") // comma-separated tags
+  isExcluded        Boolean  @default(false)
+  
+  // Transfer detection
+  transferId        String?  // links to the other side of a transfer
+  isTransfer        Boolean  @default(false)
+  
+  // Provider data
+  providerTransactionId String? // Plaid transaction_id
+  providerRawJson       String? // JSON string
+  
+  // Recurring detection
+  recurringSeriesId String?
+  recurringSeries   RecurringSeries? @relation(fields: [recurringSeriesId], references: [id])
+  
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  splits            TransactionSplit[]
+
+  @@unique([accountId, providerTransactionId])
+  @@index([date])
+  @@index([categoryId])
+  @@index([accountId, date])
+  @@map("transactions")
+}
+
+model TransactionSplit {
+  id             String   @id @default(cuid())
+  transactionId  String
+  transaction    Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  
+  amount         BigInt   // cents
+  categoryId     String?
+  category       Category? @relation(fields: [categoryId], references: [id])
+  notes          String?
+  
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@map("transaction_splits")
+}
+
+// ─── Categories ──────────────────────────────────────────────────────
+
+model CategoryGroup {
+  id        String    @id @default(cuid())
+  userId    String
+  name      String
+  type      String    @default("expense") // expense, income
+  sortOrder Int       @default(0)
+  isSystem  Boolean   @default(false)
+  
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  categories Category[]
+
+  @@map("category_groups")
+}
+
+model Category {
+  id             String        @id @default(cuid())
+  userId         String
+  groupId        String
+  group          CategoryGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  name           String
+  icon           String?       // lucide icon name
+  color          String?       // hex color
+  sortOrder      Int           @default(0)
+  isSystem       Boolean       @default(false)
+  rolloverEnabled Boolean      @default(false)
+  
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  user           User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions   Transaction[]
+  splits         TransactionSplit[]
+  budgetLines    BudgetLine[]
+  goals          Goal[]
+  recurringSeries RecurringSeries[]
+
+  @@unique([userId, name])
+  @@map("categories")
+}
+
+// ─── Budgets ─────────────────────────────────────────────────────────
+
+model BudgetPeriod {
+  id        String   @id @default(cuid())
+  userId    String
+  month     Int      // 1-12
+  year      Int      // 2024, 2025, etc
+  notes     String?
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lines     BudgetLine[]
+
+  @@unique([userId, month, year])
+  @@map("budget_periods")
+}
+
+model BudgetLine {
+  id            String      @id @default(cuid())
+  budgetPeriodId String
+  budgetPeriod  BudgetPeriod @relation(fields: [budgetPeriodId], references: [id], onDelete: Cascade)
+  categoryId    String
+  category      Category    @relation(fields: [categoryId], references: [id])
+  
+  plannedAmount BigInt      @default(0) // cents
+  actualAmount  BigInt      @default(0) // cents (computed/denormalized for performance)
+  rolloverIn    BigInt      @default(0) // cents rolled in from previous month
+  notes         String?
+  
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  @@unique([budgetPeriodId, categoryId])
+  @@map("budget_lines")
+}
+
+// ─── Rules Engine ────────────────────────────────────────────────────
+
+model Rule {
+  id          String   @id @default(cuid())
+  userId      String
+  name        String
+  enabled     Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  
+  // Conditions (JSON array of conditions)
+  // [{ field: "merchantName", operator: "contains", value: "Amazon" }]
+  conditions  String // JSON string
+  
+  // Actions (JSON array of actions)
+  // [{ type: "setCategory", value: "category-id" }, { type: "rename", value: "New Name" }]
+  actions     String // JSON string
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("rules")
+}
+
+// ─── Recurring / Bills ──────────────────────────────────────────────
+
+model RecurringSeries {
+  id            String   @id @default(cuid())
+  userId        String
+  name          String
+  merchantName  String?
+  categoryId    String?
+  category      Category? @relation(fields: [categoryId], references: [id])
+  
+  typicalAmount BigInt?  // cents, most common amount
+  avgAmount     BigInt?  // cents, rolling average
+  isFixed       Boolean  @default(false) // fixed vs variable
+  
+  frequency     String?  // weekly, biweekly, monthly, quarterly, yearly
+  dayOfMonth    Int?     // expected day
+  lastSeenAt    DateTime?
+  
+  isActive      Boolean  @default(true)
+  
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user          User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions  Transaction[]
+  instances     RecurringInstance[]
+
+  @@map("recurring_series")
+}
+
+model RecurringInstance {
+  id              String   @id @default(cuid())
+  recurringSeriesId String
+  recurringSeries RecurringSeries @relation(fields: [recurringSeriesId], references: [id], onDelete: Cascade)
+  
+  expectedDate    DateTime
+  expectedAmount  BigInt?  // cents
+  actualAmount    BigInt?  // cents, filled when transaction matched
+  transactionId   String?  // matched transaction
+  status          String   @default("expected") // expected, paid, missed, skipped
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@map("recurring_instances")
+}
+
+// ─── Net Worth ───────────────────────────────────────────────────────
+
+model NetWorthSnapshot {
+  id        String   @id @default(cuid())
+  userId    String
+  accountId String?
+  account   Account? @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  
+  date      DateTime // snapshot date
+  balance   BigInt   // account balance in cents at that date
+  
+  // Aggregate snapshot (accountId is null)
+  totalAssets     BigInt  @default(0)
+  totalLiabilities BigInt @default(0)
+  netWorth        BigInt  @default(0)
+  
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, date])
+  @@map("net_worth_snapshots")
+}
+
+// ─── Goals ───────────────────────────────────────────────────────────
+
+model Goal {
+  id              String    @id @default(cuid())
+  userId          String
+  name            String
+  type            String    @default("savings") // savings, sinking_fund
+  targetAmount    BigInt    // cents
+  currentAmount   BigInt    @default(0) // cents
+  targetDate      DateTime?
+  categoryId      String?   // optional link to budget category
+  category        Category? @relation(fields: [categoryId], references: [id])
+  accountId       String?   // optional link to account
+  
+  color           String?
+  icon            String?
+  isArchived      Boolean   @default(false)
+  
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("goals")
+}
+
+// ─── Manual Assets & Liabilities ─────────────────────────────────────
+
+model ManualAsset {
+  id          String   @id @default(cuid())
+  userId      String
+  name        String
+  type        String   // real_estate, vehicle, collectible, other
+  value       BigInt   // cents
+  notes       String?
+  isHidden    Boolean  @default(false)
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("manual_assets")
+}
+
+model ManualLiability {
+  id          String   @id @default(cuid())
+  userId      String
+  name        String
+  type        String   // mortgage, student_loan, personal_loan, other
+  balance     BigInt   // cents (positive = owed)
+  notes       String?
+  isHidden    Boolean  @default(false)
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("manual_liabilities")
+}
+
+// ─── Audit Log ───────────────────────────────────────────────────────
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String
+  action    String   // sync_completed, transaction_imported, etc.
+  entity    String   // transaction, account, etc.
+  entityId  String?
+  details   String? // JSON string
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("audit_logs")
+}
